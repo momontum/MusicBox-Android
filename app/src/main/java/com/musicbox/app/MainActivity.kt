@@ -3,6 +3,7 @@ package com.musicbox.app
 import android.Manifest
 import android.content.ContentUris
 import android.content.Context
+import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -32,7 +33,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -94,7 +97,19 @@ private fun formatDuration(durationMs: Long): String {
 @Composable
 private fun MusicBoxApp() {
     val context = LocalContext.current
-    val player = remember { ExoPlayer.Builder(context).build() }
+    var player by remember { mutableStateOf<MediaController?>(null) }
+    DisposableEffect(context) {
+        val token = SessionToken(context, ComponentName(context, MusicPlaybackService::class.java))
+        val future = MediaController.Builder(context, token).buildAsync()
+        future.addListener(
+            { player = runCatching { future.get() }.getOrNull() },
+            ContextCompat.getMainExecutor(context)
+        )
+        onDispose {
+            player?.let { MediaController.releaseFuture(future) }
+            player = null
+        }
+    }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var tracks by remember { mutableStateOf(emptyList<LocalTrack>()) }
     var selectedTrack by remember { mutableStateOf<LocalTrack?>(null) }
@@ -106,7 +121,14 @@ private fun MusicBoxApp() {
     var message by remember { mutableStateOf("扫描手机中的本地音乐即可开始播放") }
 
     DisposableEffect(player) {
-        onDispose { player.release() }
+        val activePlayer = player ?: return@DisposableEffect onDispose { }
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+        }
+        activePlayer.addListener(listener)
+        onDispose { activePlayer.removeListener(listener) }
     }
 
     val scan: () -> Unit = {
@@ -171,20 +193,19 @@ private fun MusicBoxApp() {
                         if (hasPermission) scan() else permissionLauncher.launch(audioPermission())
                     },
                     onTogglePlayback = {
-                        if (player.isPlaying) {
-                            player.pause()
-                            isPlaying = false
+                        if (player?.isPlaying == true) {
+                            player?.pause()
                         } else {
-                            player.play()
-                            isPlaying = true
+                            player?.play()
                         }
                     },
                     onSelectTrack = { track ->
                         selectedTrack = track
-                        player.setMediaItem(MediaItem.fromUri(track.uri))
-                        player.prepare()
-                        player.play()
-                        isPlaying = true
+                        player?.let { activePlayer ->
+                            activePlayer.setMediaItem(MediaItem.fromUri(track.uri))
+                            activePlayer.prepare()
+                            activePlayer.play()
+                        }
                     }
                 )
                 1 -> OnlineMusicPage(Modifier.fillMaxSize().padding(padding))
