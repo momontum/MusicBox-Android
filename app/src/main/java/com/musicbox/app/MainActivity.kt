@@ -21,6 +21,8 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
@@ -94,6 +96,17 @@ private fun formatDuration(durationMs: Long): String {
     val totalSeconds = durationMs / 1000
     return "%d:%02d".format(totalSeconds / 60, totalSeconds % 60)
 }
+
+private fun LocalTrack.toMediaItem(): MediaItem =
+    MediaItem.Builder()
+        .setUri(uri)
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setTitle(title)
+                .setArtist(artist)
+                .build()
+        )
+        .build()
 
 @Composable
 private fun MusicBoxApp() {
@@ -200,20 +213,13 @@ private fun MusicBoxApp() {
                             player?.play()
                         }
                     },
+                    onPrevious = { player?.seekToPreviousMediaItem() },
+                    onNext = { player?.seekToNextMediaItem() },
                     onSelectTrack = { track ->
                         selectedTrack = track
                         player?.let { activePlayer ->
-                            activePlayer.setMediaItem(
-                                MediaItem.Builder()
-                                    .setUri(track.uri)
-                                    .setMediaMetadata(
-                                        MediaMetadata.Builder()
-                                            .setTitle(track.title)
-                                            .setArtist(track.artist)
-                                            .build()
-                                    )
-                                    .build()
-                            )
+                            val startIndex = tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                            activePlayer.setMediaItems(tracks.map { it.toMediaItem() }, startIndex, 0L)
                             activePlayer.prepare()
                             activePlayer.play()
                         }
@@ -236,6 +242,8 @@ private fun LocalMusicPage(
     message: String,
     onScan: () -> Unit,
     onTogglePlayback: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
     onSelectTrack: (LocalTrack) -> Unit
 ) {
     Column(
@@ -265,8 +273,14 @@ private fun LocalMusicPage(
                         Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(track.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    IconButton(onClick = onPrevious) {
+                        Icon(Icons.Default.SkipPrevious, contentDescription = "上一首")
+                    }
                     IconButton(onClick = onTogglePlayback) {
                         Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = if (isPlaying) "暂停" else "播放")
+                    }
+                    IconButton(onClick = onNext) {
+                        Icon(Icons.Default.SkipNext, contentDescription = "下一首")
                     }
                 }
             }
