@@ -16,7 +16,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
@@ -91,6 +94,7 @@ private fun formatDuration(durationMs: Long): String {
 private fun MusicBoxApp() {
     val context = LocalContext.current
     val player = remember { ExoPlayer.Builder(context).build() }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var tracks by remember { mutableStateOf(emptyList<LocalTrack>()) }
     var selectedTrack by remember { mutableStateOf<LocalTrack?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
@@ -133,87 +137,186 @@ private fun MusicBoxApp() {
         Scaffold(
             bottomBar = {
                 NavigationBar {
-                    NavigationBarItem(selected = true, onClick = {}, icon = { Icon(Icons.Default.MusicNote, null) }, label = { Text("本地音乐") })
-                    NavigationBarItem(selected = false, onClick = {}, icon = { Icon(Icons.Default.MusicNote, null) }, label = { Text("在线音乐") })
-                    NavigationBarItem(selected = false, onClick = {}, icon = { Icon(Icons.Default.MusicNote, null) }, label = { Text("我的") })
+                    NavigationBarItem(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        icon = { Icon(Icons.Default.LibraryMusic, contentDescription = "本地音乐") },
+                        label = { Text("本地音乐") }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        icon = { Icon(Icons.Default.MusicNote, contentDescription = "在线音乐") },
+                        label = { Text("在线音乐") }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        icon = { Icon(Icons.Default.Person, contentDescription = "我的") },
+                        label = { Text("我的") }
+                    )
                 }
             }
         ) { padding ->
-            Column(
-                Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text("MusicBox", style = MaterialTheme.typography.headlineLarge)
-                Text("把音乐留在自己的手机里", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("本地音乐", style = MaterialTheme.typography.titleLarge)
-                        Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Button(
-                            onClick = {
-                                if (hasPermission) scan() else permissionLauncher.launch(audioPermission())
-                            },
-                            enabled = !isScanning,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(if (isScanning) "扫描中…" else if (tracks.isEmpty()) "扫描手机音乐" else "重新扫描")
+            when (selectedTab) {
+                0 -> LocalMusicPage(
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                    tracks = tracks,
+                    selectedTrack = selectedTrack,
+                    isPlaying = isPlaying,
+                    isScanning = isScanning,
+                    message = message,
+                    onScan = {
+                        if (hasPermission) scan() else permissionLauncher.launch(audioPermission())
+                    },
+                    onTogglePlayback = {
+                        if (player.isPlaying) {
+                            player.pause()
+                            isPlaying = false
+                        } else {
+                            player.play()
+                            isPlaying = true
                         }
+                    },
+                    onSelectTrack = { track ->
+                        selectedTrack = track
+                        player.setMediaItem(MediaItem.fromUri(track.uri))
+                        player.prepare()
+                        player.play()
+                        isPlaying = true
                     }
+                )
+                1 -> OnlineMusicPage(Modifier.fillMaxSize().padding(padding))
+                else -> MyMusicPage(Modifier.fillMaxSize().padding(padding), tracks.size, selectedTrack)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalMusicPage(
+    modifier: Modifier,
+    tracks: List<LocalTrack>,
+    selectedTrack: LocalTrack?,
+    isPlaying: Boolean,
+    isScanning: Boolean,
+    message: String,
+    onScan: () -> Unit,
+    onTogglePlayback: () -> Unit,
+    onSelectTrack: (LocalTrack) -> Unit
+) {
+    Column(
+        modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text("MusicBox", style = MaterialTheme.typography.headlineLarge)
+        Text("把音乐留在自己的手机里", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("本地音乐", style = MaterialTheme.typography.titleLarge)
+                Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(onClick = onScan, enabled = !isScanning, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (isScanning) "扫描中…" else if (tracks.isEmpty()) "扫描手机音乐" else "重新扫描")
                 }
-                selectedTrack?.let { track ->
-                    Card(Modifier.fillMaxWidth()) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Icon(Icons.Default.MusicNote, contentDescription = null)
-                            Column(Modifier.weight(1f)) {
-                                Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(track.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            IconButton(onClick = {
-                                if (player.isPlaying) {
-                                    player.pause()
-                                    isPlaying = false
-                                } else {
-                                    player.play()
-                                    isPlaying = true
-                                }
-                            }) {
-                                Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = if (isPlaying) "暂停" else "播放")
-                            }
-                        }
+            }
+        }
+        selectedTrack?.let { track ->
+            Card(Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Default.MusicNote, contentDescription = null)
+                    Column(Modifier.weight(1f)) {
+                        Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(track.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                }
-                Text("歌曲列表（${tracks.size}）", style = MaterialTheme.typography.titleMedium)
-                if (tracks.isEmpty()) {
-                    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                        Text("扫描后，手机中的歌曲会显示在这里", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        items(tracks, key = { it.id }) { track ->
-                            ListItem(
-                                headlineContent = { Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                supportingContent = { Text("${track.artist} · ${formatDuration(track.durationMs)}", maxLines = 1) },
-                                leadingContent = { Icon(Icons.Default.MusicNote, contentDescription = null) },
-                                modifier = Modifier.clickable {
-                                    selectedTrack = track
-                                    player.setMediaItem(MediaItem.fromUri(track.uri))
-                                    player.prepare()
-                                    player.play()
-                                    isPlaying = true
-                                }
-                            )
-                            HorizontalDivider()
-                        }
+                    IconButton(onClick = onTogglePlayback) {
+                        Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = if (isPlaying) "暂停" else "播放")
                     }
                 }
             }
         }
+        Text("歌曲列表（${tracks.size}）", style = MaterialTheme.typography.titleMedium)
+        if (tracks.isEmpty()) {
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                Text("扫描后，手机中的歌曲会显示在这里", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(tracks, key = { it.id }) { track ->
+                    ListItem(
+                        headlineContent = { Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = { Text("${track.artist} · ${formatDuration(track.durationMs)}", maxLines = 1) },
+                        leadingContent = { Icon(Icons.Default.MusicNote, contentDescription = null) },
+                        modifier = Modifier.clickable { onSelectTrack(track) }
+                    )
+                    HorizontalDivider()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnlineMusicPage(modifier: Modifier = Modifier) {
+    Column(
+        modifier.padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Text("在线音乐", style = MaterialTheme.typography.headlineLarge)
+        Text("音乐平台", style = MaterialTheme.typography.titleMedium)
+        listOf("网易云音乐", "QQ 音乐", "酷狗音乐", "酷我音乐", "Apple Music").forEach { source ->
+            Card(Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.MusicNote, contentDescription = null)
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(source, style = MaterialTheme.typography.titleMedium)
+                        Text("接入开发中，当前暂不可搜索和播放", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        Text(
+            "说明：平台接口和播放授权完成接入后，将在这里提供搜索与播放功能。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun MyMusicPage(modifier: Modifier = Modifier, localTrackCount: Int, currentTrack: LocalTrack?) {
+    Column(modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text("我的", style = MaterialTheme.typography.headlineLarge)
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("音乐库", style = MaterialTheme.typography.titleMedium)
+                Text("本地歌曲：${localTrackCount} 首")
+                Text("当前播放：${currentTrack?.title ?: "暂无"}")
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Download, contentDescription = null)
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text("下载管理", style = MaterialTheme.typography.titleMedium)
+                    Text("功能开发中", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("缓存与设置", style = MaterialTheme.typography.titleMedium)
+                Text("智能缓存、音质选择和存储设置将在后续版本开放。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Text("MusicBox Android · 测试版本", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
