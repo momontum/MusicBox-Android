@@ -99,6 +99,7 @@ private fun formatDuration(durationMs: Long): String {
 
 private fun LocalTrack.toMediaItem(): MediaItem =
     MediaItem.Builder()
+        .setMediaId(id.toString())
         .setUri(uri)
         .setMediaMetadata(
             MediaMetadata.Builder()
@@ -139,6 +140,10 @@ private fun MusicBoxApp() {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                selectedTrack = tracks.find { it.id.toString() == mediaItem?.mediaId }
             }
         }
         activePlayer?.addListener(listener)
