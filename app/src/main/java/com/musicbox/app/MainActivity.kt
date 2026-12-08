@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -202,7 +203,17 @@ private fun MusicBoxApp() {
                     onSelectTrack = { track ->
                         selectedTrack = track
                         player?.let { activePlayer ->
-                            activePlayer.setMediaItem(MediaItem.fromUri(track.uri))
+                            activePlayer.setMediaItem(
+                                MediaItem.Builder()
+                                    .setUri(track.uri)
+                                    .setMediaMetadata(
+                                        MediaMetadata.Builder()
+                                            .setTitle(track.title)
+                                            .setArtist(track.artist)
+                                            .build()
+                                    )
+                                    .build()
+                            )
                             activePlayer.prepare()
                             activePlayer.play()
                         }
