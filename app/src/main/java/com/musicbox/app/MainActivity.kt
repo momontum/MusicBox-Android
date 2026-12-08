@@ -106,7 +106,7 @@ private fun MusicBoxApp() {
             ContextCompat.getMainExecutor(context)
         )
         onDispose {
-            player?.let { MediaController.releaseFuture(future) }
+            MediaController.releaseFuture(future)
             player = null
         }
     }
@@ -121,14 +121,14 @@ private fun MusicBoxApp() {
     var message by remember { mutableStateOf("扫描手机中的本地音乐即可开始播放") }
 
     DisposableEffect(player) {
-        val activePlayer = player ?: return@DisposableEffect onDispose { }
+        val activePlayer = player
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
             }
         }
-        activePlayer.addListener(listener)
-        onDispose { activePlayer.removeListener(listener) }
+        activePlayer?.addListener(listener)
+        onDispose { activePlayer?.removeListener(listener) }
     }
 
     val scan: () -> Unit = {
