@@ -18,6 +18,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
@@ -40,7 +42,13 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
+import com.musicbox.app.data.FavoriteTrackEntity
+import com.musicbox.app.data.MusicBoxDatabase
+import com.musicbox.app.data.PlayHistoryEntity
+import com.musicbox.app.data.PlaylistEntity
 
 data class LocalTrack(
     val id: Long,
@@ -112,6 +120,18 @@ private fun LocalTrack.toMediaItem(): MediaItem =
 @Composable
 private fun MusicBoxApp() {
     val context = LocalContext.current
+    val database = remember { MusicBoxDatabase.get(context) }
+    val libraryDao = remember(database) { database.musicLibraryDao() }
+    val scope = rememberCoroutineScope()
+    var favoriteIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var playlists by remember { mutableStateOf(emptyList<PlaylistEntity>()) }
+    var history by remember { mutableStateOf(emptyList<PlayHistoryEntity>()) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(libraryDao) {
+        favoriteIds = withContext(Dispatchers.IO) { libraryDao.getFavoriteIds().toSet() }
+        launch { libraryDao.observePlaylists().collect { playlists = it } }
+        launch { libraryDao.observeHistory(20).collect { history = it } }
+    }
     var player by remember { mutableStateOf<MediaController?>(null) }
     DisposableEffect(context) {
         val token = SessionToken(context, ComponentName(context, MusicPlaybackService::class.java))
@@ -135,15 +155,30 @@ private fun MusicBoxApp() {
     var isScanning by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("扫描手机中的本地音乐即可开始播放") }
 
-    DisposableEffect(player) {
+    DisposableEffect(player, tracks) {
         val activePlayer = player
+        isPlaying = activePlayer?.isPlaying == true
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                selectedTrack = tracks.find { it.id.toString() == mediaItem?.mediaId }
+                val track = tracks.find { it.id.toString() == mediaItem?.mediaId }
+                selectedTrack = track
+                track?.let {
+                    scope.launch {
+                        libraryDao.addHistory(
+                            PlayHistoryEntity(
+                                trackId = it.id,
+                                title = it.title,
+                                artist = it.artist,
+                                uri = it.uri.toString(),
+                                durationMs = it.durationMs
+                            )
+                        )
+                    }
+                }
             }
         }
         activePlayer?.addListener(listener)
@@ -208,6 +243,20 @@ private fun MusicBoxApp() {
                     isPlaying = isPlaying,
                     isScanning = isScanning,
                     message = message,
+                    favoriteIds = favoriteIds,
+                    searchQuery = searchQuery,
+                    onSearchChange = { searchQuery = it },
+                    onToggleFavorite = { track ->
+                        scope.launch {
+                            if (track.id in favoriteIds) {
+                                libraryDao.removeFavorite(track.id)
+                                favoriteIds = favoriteIds - track.id
+                            } else {
+                                libraryDao.addFavorite(FavoriteTrackEntity(track.id, track.title, track.artist, track.uri.toString(), track.durationMs))
+                                favoriteIds = favoriteIds + track.id
+                            }
+                        }
+                    },
                     onScan = {
                         if (hasPermission) scan() else permissionLauncher.launch(audioPermission())
                     },
@@ -231,7 +280,13 @@ private fun MusicBoxApp() {
                     }
                 )
                 1 -> OnlineMusicPage(Modifier.fillMaxSize().padding(padding))
-                else -> MyMusicPage(Modifier.fillMaxSize().padding(padding), tracks.size, selectedTrack)
+                else -> MyMusicPage(
+                    Modifier.fillMaxSize().padding(padding), tracks.size, selectedTrack,
+                    favoriteCount = favoriteIds.size, playlists = playlists, history = history,
+                    onCreatePlaylist = {
+                        scope.launch { libraryDao.createPlaylist(PlaylistEntity(name = "我的歌单 ${playlists.size + 1}")) }
+                    }
+                )
             }
         }
     }
@@ -245,12 +300,19 @@ private fun LocalMusicPage(
     isPlaying: Boolean,
     isScanning: Boolean,
     message: String,
+    favoriteIds: Set<Long>,
+    searchQuery: String,
+    onSearchChange: (String) -> Unit,
+    onToggleFavorite: (LocalTrack) -> Unit,
     onScan: () -> Unit,
     onTogglePlayback: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onSelectTrack: (LocalTrack) -> Unit
 ) {
+    val visibleTracks = tracks.filter {
+        searchQuery.isBlank() || it.title.contains(searchQuery, ignoreCase = true) || it.artist.contains(searchQuery, ignoreCase = true)
+    }
     Column(
         modifier.padding(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -290,18 +352,33 @@ private fun LocalMusicPage(
                 }
             }
         }
-        Text("歌曲列表（${tracks.size}）", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = onSearchChange,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("搜索本地歌曲") }
+        )
+        Text("歌曲列表（${visibleTracks.size}/${tracks.size}）", style = MaterialTheme.typography.titleMedium)
         if (tracks.isEmpty()) {
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                 Text("扫描后，手机中的歌曲会显示在这里", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                items(tracks, key = { it.id }) { track ->
+                items(visibleTracks, key = { it.id }) { track ->
                     ListItem(
                         headlineContent = { Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         supportingContent = { Text("${track.artist} · ${formatDuration(track.durationMs)}", maxLines = 1) },
                         leadingContent = { Icon(Icons.Default.MusicNote, contentDescription = null) },
+                        trailingContent = {
+                            IconButton(onClick = { onToggleFavorite(track) }) {
+                                Icon(
+                                    if (track.id in favoriteIds) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                    contentDescription = if (track.id in favoriteIds) "取消收藏" else "收藏"
+                                )
+                            }
+                        },
                         modifier = Modifier.clickable { onSelectTrack(track) }
                     )
                     HorizontalDivider()
@@ -343,14 +420,41 @@ private fun OnlineMusicPage(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun MyMusicPage(modifier: Modifier = Modifier, localTrackCount: Int, currentTrack: LocalTrack?) {
+private fun MyMusicPage(
+    modifier: Modifier = Modifier,
+    localTrackCount: Int,
+    currentTrack: LocalTrack?,
+    favoriteCount: Int,
+    playlists: List<PlaylistEntity>,
+    history: List<PlayHistoryEntity>,
+    onCreatePlaylist: () -> Unit
+) {
     Column(modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("我的", style = MaterialTheme.typography.headlineLarge)
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("音乐库", style = MaterialTheme.typography.titleMedium)
                 Text("本地歌曲：${localTrackCount} 首")
+                Text("已收藏：${favoriteCount} 首")
+                Text("歌单：${playlists.size} 个")
+                Text("播放历史：${history.size} 条")
                 Text("当前播放：${currentTrack?.title ?: "暂无"}")
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("我的歌单", style = MaterialTheme.typography.titleMedium)
+                playlists.forEach { playlist -> Text("♫  ${playlist.name}") }
+                TextButton(onClick = onCreatePlaylist) { Text("＋ 创建歌单") }
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("最近播放", style = MaterialTheme.typography.titleMedium)
+                history.take(8).forEach { entry ->
+                    Text("${entry.title} · ${entry.artist}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (history.isEmpty()) Text("暂无播放记录", style = MaterialTheme.typography.bodySmall)
             }
         }
         Card(Modifier.fillMaxWidth()) {
