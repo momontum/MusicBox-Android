@@ -155,8 +155,9 @@ private fun MusicBoxApp() {
     var isScanning by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("扫描手机中的本地音乐即可开始播放") }
 
-    DisposableEffect(player) {
+    DisposableEffect(player, tracks) {
         val activePlayer = player
+        isPlaying = activePlayer?.isPlaying == true
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
