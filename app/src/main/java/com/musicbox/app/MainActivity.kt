@@ -180,14 +180,15 @@ private fun MusicBoxApp() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                val track = tracks.find { it.id.toString() == mediaItem?.mediaId }
-                selectedTrack = track
                 val item = mediaItem
+                val track = tracks.find { it.id.toString() == item?.mediaId }
                 if (item != null) {
                     val title = track?.title ?: item.mediaMetadata.title?.toString() ?: "未知歌曲"
                     val artist = track?.artist ?: item.mediaMetadata.artist?.toString() ?: "未知艺术家"
-                    val uri = track?.uri?.toString() ?: item.localConfiguration?.uri?.toString().orEmpty()
+                    val itemUri = track?.uri ?: item.localConfiguration?.uri ?: android.net.Uri.EMPTY
+                    val uri = itemUri.toString()
                     val trackId = track?.id ?: item.mediaId.toLongOrNull() ?: item.mediaId.hashCode().toLong()
+                    selectedTrack = LocalTrack(trackId, title, artist, track?.durationMs ?: 0L, itemUri)
                     scope.launch {
                         libraryDao.addHistory(
                             PlayHistoryEntity(
