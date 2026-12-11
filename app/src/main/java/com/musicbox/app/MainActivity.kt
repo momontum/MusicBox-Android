@@ -22,7 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -31,7 +30,6 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -184,15 +182,20 @@ private fun MusicBoxApp() {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val track = tracks.find { it.id.toString() == mediaItem?.mediaId }
                 selectedTrack = track
-                track?.let {
+                val item = mediaItem
+                if (item != null) {
+                    val title = track?.title ?: item.mediaMetadata.title?.toString() ?: "未知歌曲"
+                    val artist = track?.artist ?: item.mediaMetadata.artist?.toString() ?: "未知艺术家"
+                    val uri = track?.uri?.toString() ?: item.localConfiguration?.uri?.toString().orEmpty()
+                    val trackId = track?.id ?: item.mediaId.toLongOrNull() ?: item.mediaId.hashCode().toLong()
                     scope.launch {
                         libraryDao.addHistory(
                             PlayHistoryEntity(
-                                trackId = it.id,
-                                title = it.title,
-                                artist = it.artist,
-                                uri = it.uri.toString(),
-                                durationMs = it.durationMs
+                                trackId = trackId,
+                                title = title,
+                                artist = artist,
+                                uri = uri,
+                                durationMs = track?.durationMs ?: 0L
                             )
                         )
                     }
