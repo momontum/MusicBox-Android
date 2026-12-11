@@ -84,6 +84,12 @@ interface MusicLibraryDao {
     @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
     fun observePlaylists(): Flow<List<PlaylistEntity>>
 
+    @Query("DELETE FROM playlists WHERE id = :playlistId")
+    suspend fun deletePlaylist(playlistId: Long)
+
+    @Query("UPDATE playlists SET name = :name WHERE id = :playlistId")
+    suspend fun renamePlaylist(playlistId: Long, name: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun addTrackToPlaylist(track: PlaylistTrackEntity)
 
@@ -101,6 +107,9 @@ interface MusicLibraryDao {
 
     @Query("DELETE FROM play_history")
     suspend fun clearHistory()
+
+    @Query("SELECT COUNT(*) FROM playlist_tracks WHERE playlistId = :playlistId")
+    suspend fun countPlaylistTracks(playlistId: Long): Int
 }
 
 @Database(
