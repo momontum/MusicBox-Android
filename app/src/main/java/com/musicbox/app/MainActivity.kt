@@ -14,10 +14,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -26,7 +30,6 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -49,6 +52,7 @@ import com.musicbox.app.data.FavoriteTrackEntity
 import com.musicbox.app.data.MusicBoxDatabase
 import com.musicbox.app.data.PlayHistoryEntity
 import com.musicbox.app.data.PlaylistEntity
+import com.musicbox.app.data.PlaylistTrackEntity
 
 data class LocalTrack(
     val id: Long,
@@ -124,13 +128,25 @@ private fun MusicBoxApp() {
     val libraryDao = remember(database) { database.musicLibraryDao() }
     val scope = rememberCoroutineScope()
     var favoriteIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var favoriteTracks by remember { mutableStateOf(emptyList<FavoriteTrackEntity>()) }
     var playlists by remember { mutableStateOf(emptyList<PlaylistEntity>()) }
     var history by remember { mutableStateOf(emptyList<PlayHistoryEntity>()) }
+    var selectedPlaylist by remember { mutableStateOf<PlaylistEntity?>(null) }
+    var playlistTracks by remember { mutableStateOf(emptyList<PlaylistTrackEntity>()) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(libraryDao) {
         favoriteIds = withContext(Dispatchers.IO) { libraryDao.getFavoriteIds().toSet() }
+        launch { libraryDao.observeFavorites().collect { favoriteTracks = it } }
         launch { libraryDao.observePlaylists().collect { playlists = it } }
-        launch { libraryDao.observeHistory(20).collect { history = it } }
+        launch { libraryDao.observeHistory(50).collect { history = it } }
+    }
+    LaunchedEffect(libraryDao, selectedPlaylist?.id) {
+        val playlistId = selectedPlaylist?.id
+        if (playlistId == null) {
+            playlistTracks = emptyList()
+        } else {
+            libraryDao.observePlaylistTracks(playlistId).collect { playlistTracks = it }
+        }
     }
     var player by remember { mutableStateOf<MediaController?>(null) }
     DisposableEffect(context) {
@@ -164,17 +180,23 @@ private fun MusicBoxApp() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                val track = tracks.find { it.id.toString() == mediaItem?.mediaId }
-                selectedTrack = track
-                track?.let {
+                val item = mediaItem
+                val track = tracks.find { it.id.toString() == item?.mediaId }
+                if (item != null) {
+                    val title = track?.title ?: item.mediaMetadata.title?.toString() ?: "未知歌曲"
+                    val artist = track?.artist ?: item.mediaMetadata.artist?.toString() ?: "未知艺术家"
+                    val itemUri = track?.uri ?: item.localConfiguration?.uri ?: android.net.Uri.EMPTY
+                    val uri = itemUri.toString()
+                    val trackId = track?.id ?: item.mediaId.toLongOrNull() ?: item.mediaId.hashCode().toLong()
+                    selectedTrack = LocalTrack(trackId, title, artist, track?.durationMs ?: 0L, itemUri)
                     scope.launch {
                         libraryDao.addHistory(
                             PlayHistoryEntity(
-                                trackId = it.id,
-                                title = it.title,
-                                artist = it.artist,
-                                uri = it.uri.toString(),
-                                durationMs = it.durationMs
+                                trackId = trackId,
+                                title = title,
+                                artist = artist,
+                                uri = uri,
+                                durationMs = track?.durationMs ?: 0L
                             )
                         )
                     }
@@ -188,6 +210,19 @@ private fun MusicBoxApp() {
     val scan: () -> Unit = {
         isScanning = true
         message = "正在扫描音乐文件…"
+    }
+    val playTrack: (LocalTrack) -> Unit = { track ->
+        selectedTrack = track
+        player?.let { activePlayer ->
+            val startIndex = tracks.indexOfFirst { it.id == track.id }
+            if (startIndex >= 0) {
+                activePlayer.setMediaItems(tracks.map { it.toMediaItem() }, startIndex, 0L)
+            } else {
+                activePlayer.setMediaItem(track.toMediaItem())
+            }
+            activePlayer.prepare()
+            activePlayer.play()
+        }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -269,23 +304,42 @@ private fun MusicBoxApp() {
                     },
                     onPrevious = { player?.seekToPreviousMediaItem() },
                     onNext = { player?.seekToNextMediaItem() },
-                    onSelectTrack = { track ->
-                        selectedTrack = track
-                        player?.let { activePlayer ->
-                            val startIndex = tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-                            activePlayer.setMediaItems(tracks.map { it.toMediaItem() }, startIndex, 0L)
-                            activePlayer.prepare()
-                            activePlayer.play()
-                        }
-                    }
+                    onSelectTrack = playTrack
                 )
                 1 -> OnlineMusicPage(Modifier.fillMaxSize().padding(padding))
                 else -> MyMusicPage(
                     Modifier.fillMaxSize().padding(padding), tracks.size, selectedTrack,
                     favoriteCount = favoriteIds.size, playlists = playlists, history = history,
-                    onCreatePlaylist = {
-                        scope.launch { libraryDao.createPlaylist(PlaylistEntity(name = "我的歌单 ${playlists.size + 1}")) }
-                    }
+                    favoriteTracks = favoriteTracks,
+                    playlistTracks = playlistTracks,
+                    selectedPlaylist = selectedPlaylist,
+                    onCreatePlaylist = { name ->
+                        scope.launch {
+                            val newId = libraryDao.createPlaylist(PlaylistEntity(name = name))
+                            selectedPlaylist = PlaylistEntity(id = newId, name = name)
+                        }
+                    },
+                    onSelectPlaylist = { selectedPlaylist = it },
+                    onDeletePlaylist = { playlist ->
+                        scope.launch {
+                            libraryDao.deletePlaylist(playlist.id)
+                            if (selectedPlaylist?.id == playlist.id) selectedPlaylist = null
+                        }
+                    },
+                    onAddCurrentToPlaylist = { playlistId ->
+                        selectedTrack?.let { track ->
+                            scope.launch {
+                                libraryDao.addTrackToPlaylist(
+                                    PlaylistTrackEntity(playlistId, track.id, track.title, track.artist, track.uri.toString(), track.durationMs)
+                                )
+                            }
+                        }
+                    },
+                    onRemoveFromPlaylist = { playlistId, trackId ->
+                        scope.launch { libraryDao.removeTrackFromPlaylist(playlistId, trackId) }
+                    },
+                    onClearHistory = { scope.launch { libraryDao.clearHistory() } },
+                    onPlayTrack = playTrack
                 )
             }
         }
@@ -427,9 +481,23 @@ private fun MyMusicPage(
     favoriteCount: Int,
     playlists: List<PlaylistEntity>,
     history: List<PlayHistoryEntity>,
-    onCreatePlaylist: () -> Unit
+    favoriteTracks: List<FavoriteTrackEntity>,
+    playlistTracks: List<PlaylistTrackEntity>,
+    selectedPlaylist: PlaylistEntity?,
+    onCreatePlaylist: (String) -> Unit,
+    onSelectPlaylist: (PlaylistEntity) -> Unit,
+    onDeletePlaylist: (PlaylistEntity) -> Unit,
+    onAddCurrentToPlaylist: (Long) -> Unit,
+    onRemoveFromPlaylist: (Long, Long) -> Unit,
+    onClearHistory: () -> Unit,
+    onPlayTrack: (LocalTrack) -> Unit
 ) {
-    Column(modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var draftPlaylistName by remember { mutableStateOf("") }
+    Column(
+        modifier.padding(20.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
         Text("我的", style = MaterialTheme.typography.headlineLarge)
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -443,16 +511,82 @@ private fun MyMusicPage(
         }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("我的歌单", style = MaterialTheme.typography.titleMedium)
-                playlists.forEach { playlist -> Text("♫  ${playlist.name}") }
-                TextButton(onClick = onCreatePlaylist) { Text("＋ 创建歌单") }
+                Text("我的收藏", style = MaterialTheme.typography.titleMedium)
+                if (favoriteTracks.isEmpty()) Text("还没有收藏歌曲", style = MaterialTheme.typography.bodySmall)
+                favoriteTracks.take(20).forEach { track ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(track.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick = {
+                            onPlayTrack(LocalTrack(track.trackId, track.title, track.artist, track.durationMs, android.net.Uri.parse(track.uri)))
+                        }) { Icon(Icons.Default.PlayArrow, contentDescription = "播放收藏歌曲") }
+                    }
+                }
             }
         }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("最近播放", style = MaterialTheme.typography.titleMedium)
-                history.take(8).forEach { entry ->
-                    Text("${entry.title} · ${entry.artist}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("我的歌单", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { draftPlaylistName = ""; showCreateDialog = true }) { Text("＋ 创建") }
+                }
+                if (playlists.isEmpty()) Text("创建歌单，整理喜欢的音乐", style = MaterialTheme.typography.bodySmall)
+                playlists.forEach { playlist ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${if (selectedPlaylist?.id == playlist.id) "▶ " else "♫ "}${playlist.name}",
+                            modifier = Modifier.weight(1f).clickable { onSelectPlaylist(playlist) },
+                            color = if (selectedPlaylist?.id == playlist.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                        IconButton(onClick = { onDeletePlaylist(playlist) }) {
+                            Icon(Icons.Default.Delete, contentDescription = "删除歌单")
+                        }
+                    }
+                }
+                selectedPlaylist?.let { playlist ->
+                    HorizontalDivider()
+                    Text(playlist.name, style = MaterialTheme.typography.titleSmall)
+                    Button(
+                        onClick = { onAddCurrentToPlaylist(playlist.id) },
+                        enabled = currentTrack != null,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (currentTrack == null) "先播放一首歌曲再添加" else "将当前播放歌曲加入歌单") }
+                    if (playlistTracks.isEmpty()) Text("歌单还是空的", style = MaterialTheme.typography.bodySmall)
+                    playlistTracks.forEach { track ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(track.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            IconButton(onClick = {
+                                onPlayTrack(LocalTrack(track.trackId, track.title, track.artist, track.durationMs, android.net.Uri.parse(track.uri)))
+                            }) { Icon(Icons.Default.PlayArrow, contentDescription = "播放歌单歌曲") }
+                            IconButton(onClick = { onRemoveFromPlaylist(playlist.id, track.trackId) }) {
+                                Icon(Icons.Default.Delete, contentDescription = "从歌单移除")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("最近播放", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    if (history.isNotEmpty()) TextButton(onClick = onClearHistory) { Text("清空") }
+                }
+                history.take(20).forEach { entry ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(entry.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(entry.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick = {
+                            onPlayTrack(LocalTrack(entry.trackId, entry.title, entry.artist, entry.durationMs, android.net.Uri.parse(entry.uri)))
+                        }) { Icon(Icons.Default.PlayArrow, contentDescription = "重新播放") }
+                    }
                 }
                 if (history.isEmpty()) Text("暂无播放记录", style = MaterialTheme.typography.bodySmall)
             }
@@ -474,5 +608,29 @@ private fun MyMusicPage(
             }
         }
         Text("MusicBox Android · 测试版本", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (showCreateDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreateDialog = false },
+            title = { Text("创建歌单") },
+            text = {
+                OutlinedTextField(
+                    value = draftPlaylistName,
+                    onValueChange = { draftPlaylistName = it },
+                    singleLine = true,
+                    label = { Text("歌单名称") }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = draftPlaylistName.isNotBlank(),
+                    onClick = {
+                        onCreatePlaylist(draftPlaylistName.trim())
+                        showCreateDialog = false
+                    }
+                ) { Text("创建") }
+            },
+            dismissButton = { TextButton(onClick = { showCreateDialog = false }) { Text("取消") } }
+        )
     }
 }
