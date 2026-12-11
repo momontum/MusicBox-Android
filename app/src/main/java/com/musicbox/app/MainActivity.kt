@@ -164,7 +164,21 @@ private fun MusicBoxApp() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                selectedTrack = tracks.find { it.id.toString() == mediaItem?.mediaId }
+                val track = tracks.find { it.id.toString() == mediaItem?.mediaId }
+                selectedTrack = track
+                track?.let {
+                    scope.launch {
+                        libraryDao.addHistory(
+                            PlayHistoryEntity(
+                                trackId = it.id,
+                                title = it.title,
+                                artist = it.artist,
+                                uri = it.uri.toString(),
+                                durationMs = it.durationMs
+                            )
+                        )
+                    }
+                }
             }
         }
         activePlayer?.addListener(listener)
@@ -257,9 +271,6 @@ private fun MusicBoxApp() {
                     onNext = { player?.seekToNextMediaItem() },
                     onSelectTrack = { track ->
                         selectedTrack = track
-                        scope.launch {
-                            libraryDao.addHistory(PlayHistoryEntity(trackId = track.id, title = track.title, artist = track.artist, uri = track.uri.toString(), durationMs = track.durationMs))
-                        }
                         player?.let { activePlayer ->
                             val startIndex = tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
                             activePlayer.setMediaItems(tracks.map { it.toMediaItem() }, startIndex, 0L)
